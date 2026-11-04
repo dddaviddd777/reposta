@@ -11,6 +11,7 @@
   --accent-soft: #FFDE21;
   --ink: #16161D;
   --ink-2: #26252D;
+  --ink-glass: rgba(18, 17, 22, 0.72); /* panell inferior translúcid */
   --cheap: #1E9E57;
   --mid: #6B6878;
   --pricey: #D7263D;
@@ -200,9 +201,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
   bottom: calc(12px + env(safe-area-inset-bottom));
   max-width: 560px; margin: 0 auto;
   /* Panell fosc "tinta" en tots dos modes: redefineix els colors només aquí dins */
-  --surface: var(--ink); --surface-2: var(--ink-2);
-  --text: #F5EFEA; --muted: #A59E99; --border: rgba(255, 255, 255, 0.09);
-  background: var(--surface); color: var(--text);
+  --surface: var(--ink); --surface-2: rgba(255, 255, 255, 0.08);
+  --text: #F5EFEA; --muted: #B3ACA7; --border: rgba(255, 255, 255, 0.1);
+  /* Translúcid amb desenfocament suau: es veu el mapa a través de la llista */
+  background: var(--ink-glass); color: var(--text);
+  -webkit-backdrop-filter: blur(6px) saturate(1.3);
+  backdrop-filter: blur(6px) saturate(1.3);
   border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow);
   display: flex; flex-direction: column; overflow: hidden;
