@@ -4,6 +4,10 @@
   const MAX_AGE_MS = 30 * 60 * 1000; // les dades oficials s'actualitzen cada ~30 min
   const DB_NAME = 'preu-gasolina';
   const STORE = 'provinces';
+  // Puja aquest número si canvia el format o el processament de les dades guardades.
+  // v3: corregit el descart de longituds negatives (tot l'oest d'Espanya quedava buit)
+  //     i filtre de coordenades invàlides.
+  const SCHEMA = 3;
 
   const FUELS = {
     g95: { label: 'Gasolina 95', short: 'G95', field: 'Precio Gasolina 95 E5' },
@@ -12,11 +16,16 @@
     gp:  { label: 'Gasoil Premium', short: 'Gasoil+', field: 'Precio Gasoleo Premium' },
   };
 
-  // "1,729" -> 1.729 ; "" -> null
+  // "1,729" -> 1.729 ; "-5,98" -> -5.98 ; "" -> null
   function num(s) {
-    if (!s) return null;
+    if (s == null || s === '') return null;
     const n = parseFloat(String(s).replace(',', '.'));
-    return Number.isFinite(n) && n > 0 ? n : null;
+    return Number.isFinite(n) ? n : null;
+  }
+  // Preus: només valors positius (0 o buit = no disponible)
+  function price(s) {
+    const n = num(s);
+    return n != null && n > 0 ? n : null;
   }
 
   function titleCase(s) {
@@ -25,7 +34,7 @@
 
   function parseStation(r) {
     const prices = {};
-    for (const [key, f] of Object.entries(FUELS)) prices[key] = num(r[f.field]);
+    for (const [key, f] of Object.entries(FUELS)) prices[key] = price(r[f.field]);
     return {
       id: r.IDEESS,
       name: titleCase(r['Rótulo']) || 'Gasolinera',
@@ -37,6 +46,13 @@
       lon: num(r['Longitud (WGS84)']),
       prices,
     };
+  }
+
+  // Coordenades dins d'Espanya (península, Balears, Canàries, Ceuta i Melilla).
+  // Descarta les que vénen buides o a 0, que l'API fa servir quan no en té.
+  function hasValidCoords(s) {
+    return s.lat != null && s.lon != null && s.lat !== 0 && s.lon !== 0 &&
+      s.lat > 27 && s.lat < 44.5 && s.lon > -18.5 && s.lon < 4.6;
   }
 
   // --- IndexedDB mínim ---
@@ -78,8 +94,8 @@
       const res = await fetch(API + id, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const json = await res.json();
-      const stations = (json.ListaEESSPrecio || []).map(parseStation).filter(s => s.lat && s.lon);
-      return { id, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
+      const stations = (json.ListaEESSPrecio || []).map(parseStation).filter(hasValidCoords);
+      return { id, schema: SCHEMA, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
     } finally {
       clearTimeout(timer);
     }
@@ -93,7 +109,8 @@
     const key = id + (force ? ':f' : '');
     if (inFlight.has(key)) return inFlight.get(key);
     const p = (async () => {
-      const cached = await cacheGet(id);
+      let cached = await cacheGet(id);
+      if (cached && cached.schema !== SCHEMA) cached = null; // dades guardades amb una versió antiga: es descarten
       if (!force && cached && Date.now() - cached.fetchedAt < MAX_AGE_MS) return { ...cached, stale: false };
       try {
         const fresh = await fetchProvince(id);
