@@ -415,5 +415,12 @@
   renderSort();
   updateStatus();
   loadForView();
-  locate(true);
+  // Només centrem el mapa si el permís de ubicació ja està concedit: així no
+  // apareix cap diàleg sense que l'usuari l'hagi demanat (el botó segueix demanant-lo).
+  (async () => {
+    try {
+      const p = await navigator.permissions.query({ name: 'geolocation' });
+      if (p.state === 'granted') locate(true);
+    } catch (e) { /* sense Permissions API: no demanem res a l'inici */ }
+  })();
 })();
