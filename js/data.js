@@ -1,6 +1,13 @@
 // Capa de dades: descàrrega de l'API del Ministeri, normalització i cache a IndexedDB.
 (function () {
-  const API = 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/';
+  // L'API oficial cau sovint. El mateix servei, amb el mateix esquema, viu en un
+  // segon host (domini antic del ministeri): es proven en ordre.
+  const API_HOSTS = [
+    'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes',
+    'https://energia.serviciosmin.gob.es/ServiciosRestCarburantes',
+  ];
+  const API_PATH = '/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/';
+  const API_TIMEOUT_MS = 15000;
   const MAX_AGE_MS = 30 * 60 * 1000; // les dades oficials s'actualitzen cada ~30 min
   const DB_NAME = 'preu-gasolina';
   const STORE = 'provinces';
@@ -87,18 +94,28 @@
     try { d.transaction(STORE, 'readwrite').objectStore(STORE).put(value); } catch (e) { /* ignora */ }
   }
 
-  async function fetchProvince(id) {
+  async function fetchFrom(host, id) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 45000);
+    const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
     try {
-      const res = await fetch(API + id, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const res = await fetch(host + API_PATH + id, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error(host + ' → HTTP ' + res.status);
       const json = await res.json();
       const stations = (json.ListaEESSPrecio || []).map(parseStation).filter(hasValidCoords);
       return { id, schema: SCHEMA, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  // Prova els hosts en ordre: el primer que respongui guanya.
+  async function fetchProvince(id) {
+    const errors = [];
+    for (const host of API_HOSTS) {
+      try { return await fetchFrom(host, id); }
+      catch (e) { errors.push(e.message || String(e)); }
+    }
+    throw new Error('cap host respon (' + errors.join('; ') + ')');
   }
 
   const inFlight = new Map();

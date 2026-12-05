@@ -1,6 +1,6 @@
 // Service worker: fa que l'app s'obri sense connexió i es pugui instal·lar.
 // Quan canviïs fitxers de l'app, puja la VERSION perquè els mòbils agafin la nova versió.
-const VERSION = 'v7';
+const VERSION = 'v8';
 const SHELL_CACHE = 'pg-shell-' + VERSION;
 const LIB_CACHE = 'pg-libs-v1';
 const TILE_CACHE = 'pg-tiles-v1';
@@ -81,7 +81,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
 
   // Les dades de preus les gestiona l'app (IndexedDB); aquí no s'intercepten
-  if (url.hostname === 'sedeaplicaciones.minetur.gob.es') return;
+  const API_HOSTS = ['sedeaplicaciones.minetur.gob.es', 'energia.serviciosmin.gob.es'];
+  if (API_HOSTS.includes(url.hostname)) return;
 
   if (url.origin === self.location.origin) {
     event.respondWith(networkFirst(req, SHELL_CACHE));
