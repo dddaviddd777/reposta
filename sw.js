@@ -1,6 +1,6 @@
 // Service worker: fa que l'app s'obri sense connexió i es pugui instal·lar.
 // Quan canviïs fitxers de l'app, puja la VERSION perquè els mòbils agafin la nova versió.
-const VERSION = 'v8';
+const VERSION = 'v9';
 const SHELL_CACHE = 'pg-shell-' + VERSION;
 const LIB_CACHE = 'pg-libs-v1';
 const TILE_CACHE = 'pg-tiles-v1';

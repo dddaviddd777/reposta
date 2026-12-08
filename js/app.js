@@ -259,8 +259,8 @@
 
   // ---------- Estat i avisos ----------
   function parseApiDate(s) {
-    // "04/11/2026 20:06:13"
-    const m = /(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})/.exec(s || '');
+    // L'API pot enviar l'hora amb una o dues xifres.
+    const m = /(\d{2})\/(\d{2})\/(\d{4}) (\d{1,2}):(\d{2})/.exec(s || '');
     return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null;
   }
   function updateStatus() {
