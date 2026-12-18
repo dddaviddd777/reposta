@@ -269,7 +269,7 @@
     $('btn-refresh').classList.toggle('is-spinning', state.loading.size > 0);
     if (state.loading.size > 0) { el.textContent = 'Carregant preus…'; return; }
     if (state.errors.size > 0 && state.provinces.size === 0) {
-      el.textContent = 'Error de connexió';
+      el.textContent = 'Preus no disponibles';
       el.classList.add('is-error');
       return;
     }
@@ -279,11 +279,16 @@
       if (d && (!oldest || d < oldest)) oldest = d;
       stale = stale || p.stale;
     }
-    if (!oldest) { el.textContent = ''; return; }
+    if (state.errors.size) {
+      el.textContent = stale ? 'Còpia parcial · ' + (oldest?.toLocaleDateString('ca-ES') || 'sense data') : 'Falten províncies';
+      el.classList.add('is-error');
+      return;
+    }
+    if (!oldest) { el.textContent = stale ? 'Preus desats' : ''; return; }
     const today = new Date().toDateString() === oldest.toDateString();
     const hhmm = oldest.toLocaleTimeString('ca-ES', { hour: '2-digit', minute: '2-digit' });
     const when = today ? hhmm : oldest.toLocaleDateString('ca-ES', { day: 'numeric', month: 'short' }) + ' ' + hhmm;
-    el.textContent = (stale ? 'Sense connexió · ' : 'Preus de les ') + when;
+    el.textContent = (stale ? 'Preus desats · ' : 'Preus de les ') + when;
     if (stale) el.classList.add('is-error');
   }
   let hintTimer = null;
@@ -381,7 +386,7 @@
   $('btn-locate').addEventListener('click', () => locate(true));
 
   $('btn-refresh').addEventListener('click', () => {
-    const ids = [...state.provinces.keys()];
+    const ids = [...new Set([...state.provinces.keys(), ...state.errors])];
     if (ids.length === 0) { loadForView(); return; }
     ids.forEach(id => loadProvince(id, true));
   });

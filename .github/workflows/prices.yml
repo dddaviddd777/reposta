@@ -1,0 +1,33 @@
+name: Còpia de preus
+on:
+  schedule:
+    - cron: '12,42 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/prices.yml', 'scripts/backup.cjs', 'js/data.js']
+permissions:
+  contents: write
+concurrency: reposta-prices
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validar i publicar els preus per província
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/prices"
+          if git ls-remote --exit-code origin refs/heads/prices; then
+            git fetch --depth=1 origin refs/heads/prices
+            git worktree add --detach "$dir" FETCH_HEAD
+          else
+            git worktree add --orphan -b prices "$dir"
+          fi
+          node scripts/backup.cjs "$dir"
+          cd "$dir"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Actualitza els preus del Ministeri"
+          git push origin HEAD:refs/heads/prices

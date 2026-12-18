@@ -7,7 +7,8 @@
     'https://energia.serviciosmin.gob.es/ServiciosRestCarburantes',
   ];
   const API_PATH = '/PreciosCarburantes/EstacionesTerrestres/FiltroProvincia/';
-  const API_TIMEOUT_MS = 15000;
+  const API_TIMEOUT_MS = 9000;
+  const BACKUP = 'https://raw.githubusercontent.com/dddaviddd777/reposta/prices/';
   const MAX_AGE_MS = 30 * 60 * 1000; // les dades oficials s'actualitzen cada ~30 min
   const DB_NAME = 'preu-gasolina';
   const STORE = 'provinces';
@@ -94,28 +95,44 @@
     try { d.transaction(STORE, 'readwrite').objectStore(STORE).put(value); } catch (e) { /* ignora */ }
   }
 
-  async function fetchFrom(host, id) {
+  function usable(data) {
+    return data?.schema === SCHEMA && Array.isArray(data.stations) &&
+      data.stations.some(s => s?.id && hasValidCoords(s) &&
+        Object.keys(FUELS).some(k => Number.isFinite(s.prices?.[k]) && s.prices[k] > 0));
+  }
+
+  function normalize(json, id) {
+    if (!Array.isArray(json.ListaEESSPrecio) || (json.ResultadoConsulta && json.ResultadoConsulta !== 'OK'))
+      throw new Error('Resposta incorrecta');
+    const stations = json.ListaEESSPrecio.filter(r => r?.IDEESS &&
+      (!r.IDProvincia || String(r.IDProvincia).padStart(2, '0') === id))
+      .map(parseStation).filter(hasValidCoords);
+    const data = { id, schema: SCHEMA, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
+    if (!usable(data)) throw new Error('Sense preus vàlids');
+    return data;
+  }
+
+  async function download(url) {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), API_TIMEOUT_MS);
     try {
-      const res = await fetch(host + API_PATH + id, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(host + ' → HTTP ' + res.status);
-      const json = await res.json();
-      const stations = (json.ListaEESSPrecio || []).map(parseStation).filter(hasValidCoords);
-      return { id, schema: SCHEMA, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
-    } finally {
-      clearTimeout(timer);
-    }
+      const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store', headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally { clearTimeout(timer); }
   }
 
-  // Prova els hosts en ordre: el primer que respongui guanya.
   async function fetchProvince(id) {
-    const errors = [];
     for (const host of API_HOSTS) {
-      try { return await fetchFrom(host, id); }
-      catch (e) { errors.push(e.message || String(e)); }
+      try { return normalize(await download(host + API_PATH + id), id); }
+      catch (err) { console.warn(host, id, err.message); }
     }
-    throw new Error('cap host respon (' + errors.join('; ') + ')');
+    throw new Error('Preus del Ministeri no disponibles');
+  }
+
+  function timestamp(data) {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(data.updated);
+    return m ? Date.UTC(+m[3], +m[2]-1, +m[1], +m[4], +m[5], +(m[6] || 0)) : data.fetchedAt;
   }
 
   const inFlight = new Map();
@@ -127,21 +144,36 @@
     if (inFlight.has(key)) return inFlight.get(key);
     const p = (async () => {
       let cached = await cacheGet(id);
-      if (cached && cached.schema !== SCHEMA) cached = null; // dades guardades amb una versió antiga: es descarten
-      if (!force && cached && Date.now() - cached.fetchedAt < MAX_AGE_MS) return { ...cached, stale: false };
+      if (!usable(cached)) cached = null; // dades guardades amb una versió antiga: es descarten
+      if (!force && cached && !cached.stale && Date.now() - cached.fetchedAt < MAX_AGE_MS) return { ...cached, stale: false };
       try {
         const fresh = await fetchProvince(id);
+        if (cached && timestamp(cached) > timestamp(fresh)) return { ...cached, stale: true };
         cachePut(fresh);
         return { ...fresh, stale: false };
       } catch (err) {
+        try {
+          const backup = normalize(await download(BACKUP + id + '.json'), id);
+          if (!backup.updated) throw new Error('Còpia sense data');
+          if (!cached || timestamp(backup) > timestamp(cached)) {
+            backup.stale = true;
+            cachePut(backup);
+            return backup;
+          }
+        } catch (e) { console.warn('Còpia no disponible', id, e.message); }
         if (cached) return { ...cached, stale: true };
         throw err;
       }
     })();
     inFlight.set(key, p);
-    p.finally(() => inFlight.delete(key));
+    const clear = () => inFlight.delete(key);
+    p.then(clear, clear);
     return p;
   }
 
+  if (typeof window === 'undefined') {
+    module.exports = { API_HOSTS, normalize, timestamp, getProvince };
+    return;
+  }
   window.FuelData = { FUELS, getProvince };
 })();
