@@ -89,10 +89,39 @@
       } catch (e) { resolve(null); }
     });
   }
+  const memory = new Map();
   async function cachePut(value) {
+    memory.set(value.id, value);
     const d = await db();
     if (!d) return;
-    try { d.transaction(STORE, 'readwrite').objectStore(STORE).put(value); } catch (e) { /* ignora */ }
+    await new Promise(resolve => {
+      try {
+        const tx = d.transaction(STORE, 'readwrite');
+        tx.oncomplete = tx.onabort = resolve;
+        tx.objectStore(STORE).put(value);
+      } catch { resolve(); }
+    });
+  }
+
+  // Una resposta parcial només substitueix els preus que realment aporta.
+  function mergePrices(data, previous) {
+    if (!usable(previous)) return data;
+    const stations = new Map(data.stations.map(s => [String(s.id), s]));
+    for (const old of previous.stations) {
+      const key = String(old.id);
+      const station = stations.get(key) || { ...old, prices: {}, savedDates: {} };
+      for (const fuel of Object.keys(FUELS)) {
+        if (!(old.prices[fuel] > 0)) continue;
+        const date = old.savedDates?.[fuel] || previous.updated;
+        const current = station.savedDates?.[fuel] || data.updated;
+        if (station.prices[fuel] != null && timestamp({updated: current}) >= timestamp({updated: date})) continue;
+        station.prices[fuel] = old.prices[fuel];
+        (station.savedDates ||= {})[fuel] = date;
+      }
+      stations.set(key, station);
+    }
+    data.stations = [...stations.values()];
+    return data;
   }
 
   function usable(data) {
@@ -109,7 +138,8 @@
       .map(parseStation).filter(hasValidCoords);
     const data = { id, schema: SCHEMA, fetchedAt: Date.now(), updated: json.Fecha || '', stations };
     if (!usable(data)) throw new Error('Sense preus vàlids');
-    return data;
+    if (!Number.isFinite(timestamp({ updated: data.updated }))) throw Error('Data invàlida');
+    return mergePrices(data, json.retained);
   }
 
   async function download(url) {
@@ -139,17 +169,18 @@
 
   // Retorna { id, fetchedAt, updated, stations, stale }.
   // Usa la cache si té menys de 30 minuts; si l'API falla, retorna la cache antiga marcada com a "stale".
-  function getProvince(id, { force = false } = {}) {
-    const key = id + (force ? ':f' : '');
+  function getProvince(id, { force = false, onCached } = {}) {
+    const key = id;
     if (inFlight.has(key)) return inFlight.get(key);
     const p = (async () => {
-      let cached = await cacheGet(id);
+      let cached = memory.get(id) || await cacheGet(id);
       if (!usable(cached)) cached = null; // dades guardades amb una versió antiga: es descarten
       if (!force && cached && !cached.stale && Date.now() - cached.fetchedAt < MAX_AGE_MS) return { ...cached, stale: false };
+      if (cached && onCached) onCached({ ...cached, stale: true });
       try {
         const fresh = await fetchProvince(id);
         if (cached && timestamp(cached) > timestamp(fresh)) return { ...cached, stale: true };
-        cachePut(fresh);
+        await cachePut(mergePrices(fresh, cached));
         return { ...fresh, stale: false };
       } catch (err) {
         try {
@@ -157,7 +188,7 @@
           if (!backup.updated) throw new Error('Còpia sense data');
           if (!cached || timestamp(backup) > timestamp(cached)) {
             backup.stale = true;
-            cachePut(backup);
+            await cachePut(mergePrices(backup, cached));
             return backup;
           }
         } catch (e) { console.warn('Còpia no disponible', id, e.message); }
@@ -172,7 +203,7 @@
   }
 
   if (typeof window === 'undefined') {
-    module.exports = { API_HOSTS, normalize, timestamp, getProvince };
+    module.exports = { API_HOSTS, normalize, timestamp, getProvince, mergePrices };
     return;
   }
   window.FuelData = { FUELS, getProvince };

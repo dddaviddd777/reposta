@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { getProvince, normalize } = require('../js/data.js');
+let { getProvince, normalize } = require('../js/data.js');
 const refresh = require('./backup.cjs');
 const empty = { ResultadoConsulta: 'OK', ListaEESSPrecio: [] };
 const row = { IDEESS:'1', IDProvincia:'17', Latitud:'41,9', 'Longitud (WGS84)':'3,0', 'Precio Gasolina 95 E5':'1,429' };
@@ -11,9 +11,9 @@ const request = result => {
   queueMicrotask(() => req.onsuccess());
   return req;
 };
-global.indexedDB = { open: () => request({ transaction: () => ({ objectStore: () => ({
-  get: () => request(saved), put: value => { saved = value; }
-}) }) }) };
+global.indexedDB = { open: () => request({ transaction: () => { const tx = { objectStore: () => ({
+  get: () => request(saved), put: value => { saved = value; queueMicrotask(() => tx.oncomplete()); }
+}) }; return tx; } }) };
 async function test() {
   assert.throws(() => normalize(empty,'17'));
   assert.throws(() => normalize({...valid,ListaEESSPrecio:[{...row,'Precio Gasolina 95 E5':''}]},'17'));
@@ -24,7 +24,25 @@ async function test() {
   global.fetch = async () => Response.json(empty);
   assert.equal((await getProvince('17',{force:true})).stale,true);
   assert.equal(saved.stations.length,1);
+  const partial = { ...valid, Fecha:'18/12/2026 10:40:00', ListaEESSPrecio:[
+    {...row,'Precio Gasolina 95 E5':'','Precio Gasoleo A':'1,30'}, {...row,IDEESS:'2'}] };
+  global.fetch = async () => Response.json(partial);
+  const updated = await getProvince('17',{force:true});
+  assert.equal(updated.stations[0].savedDates.g95,valid.Fecha);
+  assert.equal(updated.stations[0].prices.ga,1.3);
+  assert.equal(updated.stations[0].prices.g95,1.429);
+  global.fetch = async () => { throw Error('offline'); };
+  delete require.cache[require.resolve('../js/data.js')];
+  getProvince = require('../js/data.js').getProvince;
+  let preview;
+  const old = await getProvince('17',{force:true,onCached:data=>preview=data});
+  assert.equal(preview.stations.length,2);
+  assert.equal(old.stale,true);
+  assert.equal(old.stations[0].prices.g95,1.429);
   saved = null;
+  delete require.cache[require.resolve('../js/data.js')];
+  getProvince = require('../js/data.js').getProvince;
+  global.fetch = async () => Response.json(empty);
   await assert.rejects(getProvince('17'));
   global.fetch = async url => Response.json(url.includes('raw.githubusercontent') ? valid : empty);
   assert.equal((await getProvince('17')).stale,true);
@@ -36,6 +54,11 @@ async function test() {
     global.fetch = async () => Response.json(empty);
     await refresh(dir);
     assert.deepEqual(JSON.parse(fs.readFileSync(dir+'/17.json')).ListaEESSPrecio,[row]);
+    global.fetch = async () => Response.json({...partial,ListaEESSPrecio:[partial.ListaEESSPrecio[1]]});
+    await refresh(dir);
+    const restored = normalize(JSON.parse(fs.readFileSync(dir+'/17.json')), '17');
+    assert.equal(restored.stations.length,2);
+    assert.equal(restored.stations[1].savedDates.g95,valid.Fecha);
   } finally { fs.rmSync(dir,{recursive:true}); }
   console.log('OK');
 }

@@ -122,7 +122,7 @@
       <span class="best-label">Més barata a la vista · ${esc(fuelLabel)}</span>
       <span class="best-row">
         <span class="best-name">${esc(cheapest.s.name)} <small>${esc(cheapest.s.town)}</small></span>
-        <span class="best-price">${fmt(cheapest.p)}<small> €/L</small></span>
+        <span class="best-price">${fmt(cheapest.p)}${cheapest.s.savedDates?.[state.fuel] ? "*" : ""}<small> €/L</small></span>
       </span>`;
     $('list-count').textContent = `Llista (${items.length})`;
 
@@ -137,7 +137,7 @@
           <span class="item-name">${esc(s.name)}</span>
           <span class="item-sub">${esc(s.town)} · ${fmtKm(d)}${distLabel}</span>
         </span>
-        <span class="item-price ${band(p)}">${fmt(p)}</span>
+        <span class="item-price ${band(p)}">${fmt(p)}${s.savedDates?.[state.fuel] ? "*" : ""}</span>
       </button></li>`).join('') +
       (items.length > MAX_LIST ? `<li class="list-more">Apropa el mapa per veure'n més (${items.length - MAX_LIST} més)</li>` : '');
   }
@@ -196,7 +196,7 @@
     const sel = s.id === state.selectedId ? ' is-selected' : '';
     return L.divIcon({
       className: 'pin-wrap',
-      html: `<div class="pin ${band(p)}${sel}">${fmt(p)}</div>`,
+      html: `<div class="pin ${band(p)}${sel}">${fmt(p)}${s.savedDates?.[state.fuel] ? "*" : ""}</div>`,
       iconSize: [0, 0],
     });
   }
@@ -227,11 +227,14 @@
     state.loading.add(id);
     state.errors.delete(id);
     updateStatus();
-    try {
-      const data = await getProvince(id, { force });
-      for (const s of data.stations) state.stations.set(s.id, s);
-      state.provinces.set(id, { updated: data.updated, stale: data.stale });
+    function display(data) {
+      for (const s of data.stations) state.stations.set(s.id, { ...s, updated: data.updated });
+      state.provinces.set(id, { updated: data.updated, stale: data.stale, partial: data.stations.some(s => s.savedDates) });
       rebuildMarkers();
+      if (state.selectedId) openSheet(state.selectedId);
+    }
+    try {
+      display(await getProvince(id, { force, onCached: display }));
     } catch (err) {
       console.error('Error carregant província', id, err);
       state.errors.add(id);
@@ -278,6 +281,11 @@
       const d = parseApiDate(p.updated);
       if (d && (!oldest || d < oldest)) oldest = d;
       stale = stale || p.stale;
+    }
+    if ([...state.provinces.values()].some(p => p.partial)) {
+      el.textContent = 'Inclou preus antics*';
+      el.classList.add('is-error');
+      return;
     }
     if (state.errors.size) {
       el.textContent = stale ? 'Còpia parcial · ' + (oldest?.toLocaleDateString('ca-ES') || 'sense data') : 'Falten províncies';
@@ -327,7 +335,7 @@
     const prices = Object.entries(FUELS).map(([k, f]) => {
       const p = s.prices[k];
       const cls = ['price', k === state.fuel ? 'is-active' : '', p == null ? 'is-na' : ''].join(' ');
-      return `<div class="${cls}"><span>${esc(f.label)}</span><b>${p == null ? 'No disponible' : fmt(p) + ' <small>€/L</small>'}</b></div>`;
+      return `<div class="${cls}"><span>${esc(f.label)}${p == null ? '' : '<br><small>' + (s.savedDates?.[k] ? '* Desat · ' : '') + esc(s.savedDates?.[k] || s.updated || '') + '</small>'}</span><b>${p == null ? 'No disponible' : fmt(p) + ' <small>€/L</small>'}</b></div>`;
     }).join('');
     const nav = `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}`;
     $('sheet-body').innerHTML = `

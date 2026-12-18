@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { API_HOSTS, normalize, timestamp } = require('../js/data.js');
+const { API_HOSTS, normalize, timestamp, mergePrices } = require('../js/data.js');
 
 async function refresh(dir) {
   const saved = new Set();
@@ -23,8 +23,10 @@ async function refresh(dir) {
         const path = dir + '/' + id + '.json';
         if (fs.existsSync(path)) {
           const old = JSON.parse(fs.readFileSync(path, 'utf8'));
-          if (timestamp(data) < timestamp({ updated: old.Fecha }) ||
-              rows.length < old.ListaEESSPrecio.length * 0.8) continue;
+          if (timestamp(data) < timestamp({ updated: old.Fecha })) continue;
+          mergePrices(data, normalize(old, id));
+          const stations = data.stations.filter(s => s.savedDates);
+          if (stations.length) snapshot.retained = { schema: data.schema, updated: data.updated, stations };
         }
         fs.writeFileSync(path, JSON.stringify(snapshot));
         saved.add(id);
