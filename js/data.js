@@ -199,11 +199,12 @@
       const iso = new Date(time).toISOString();
       return iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) + ' ' + iso.slice(11,16);
     };
-    const mixed = min < max;
-    const dates = !Number.isFinite(min) ? 'data desconeguda' :
-      format(min) + (mixed ? ' – ' + format(max) : '');
-    const label = warning ? (mixed ? 'Inclou preus no actualitzats' : 'Preus no actualitzats') : 'Preus';
-    return { text: label + ' · ' + dates + (missing ? ' · Falten províncies' : ''), warning: warning || missing };
+    const today = parts.split(' ')[0];
+    const latest = Number.isFinite(max) ? format(max) : '';
+    const date = latest.slice(0,10);
+    const time = latest.slice(11);
+    const short = !latest ? '—' : date === today ? time : date.slice(0,5) + ' · ' + time;
+    return { text: (warning || missing ? '' : 'Actualitzat: ') + short, warning: warning || missing };
   }
 
   const inFlight = new Map();
