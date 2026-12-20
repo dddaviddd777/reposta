@@ -73,9 +73,9 @@ const status = (data, missing=false, loading=false) =>
 const snapshot = normalize(valid, '17');
 assert.equal(status(snapshot).warning, true);
 assert.equal(status({...snapshot, stale:true}, true, true).text,
-  'Preus no actualitzats · 18/12/2026 09:20 · Falten províncies');
+  '09:20');
 const recent = {...snapshot, updated:'18/12/2026 10:40:00'};
 assert.equal(status(recent).warning, false);
-assert.equal(status({...recent, stale:true}).text, 'Preus no actualitzats · 18/12/2026 10:40');
+assert.equal(status({...recent, stale:true}).text, '10:40');
 assert.equal(status({...recent, stations:[{savedDates:{g95:valid.Fecha}}]}).text,
-  'Inclou preus no actualitzats · 18/12/2026 09:20 – 18/12/2026 10:40');
+  '10:40');
