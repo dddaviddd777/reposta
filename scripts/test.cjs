@@ -50,7 +50,9 @@ async function test() {
   assert.equal((await getProvince('17')).stale,false);
   const dir = fs.mkdtempSync(require('node:os').tmpdir() + '/reposta-');
   try {
+    global.fetch = async url => Response.json(url.endsWith('/FiltroProvincia/17') ? valid : empty);
     await refresh(dir);
+    assert.equal(JSON.parse(fs.readFileSync(dir+'/17.json')).Fecha,valid.Fecha);
     global.fetch = async () => Response.json(empty);
     await refresh(dir);
     assert.deepEqual(JSON.parse(fs.readFileSync(dir+'/17.json')).ListaEESSPrecio,[row]);
@@ -63,3 +65,17 @@ async function test() {
   console.log('OK');
 }
 test();
+
+const { priceStatus, summarizePrices } = require('../js/data.js');
+const now = new Date('2026-12-18T09:45:00Z');
+const status = (data, missing=false, loading=false) =>
+  priceStatus(new Map([['17', summarizePrices(data)]]), missing, loading, now);
+const snapshot = normalize(valid, '17');
+assert.equal(status(snapshot).warning, true);
+assert.equal(status({...snapshot, stale:true}, true, true).text,
+  'Preus no actualitzats · 18/12/2026 09:20 · Falten províncies');
+const recent = {...snapshot, updated:'18/12/2026 10:40:00'};
+assert.equal(status(recent).warning, false);
+assert.equal(status({...recent, stale:true}).text, 'Preus no actualitzats · 18/12/2026 10:40');
+assert.equal(status({...recent, stations:[{savedDates:{g95:valid.Fecha}}]}).text,
+  'Inclou preus no actualitzats · 18/12/2026 09:20 – 18/12/2026 10:40');

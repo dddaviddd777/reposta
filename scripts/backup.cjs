@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const { API_HOSTS, normalize, timestamp, mergePrices } = require('../js/data.js');
+const { API_HOSTS, API_PATH, normalize, timestamp, mergePrices } = require('../js/data.js');
 
 // Només per a la primera còpia. Dades obertes MITECO via PabloTheBlink,
 // versió fixada per no importar canvis de tercers en les actualitzacions.
@@ -32,10 +32,28 @@ async function seedMissing(dir, missing) {
 
 async function refresh(dir) {
   const saved = new Set();
+  function save(id, json, rows) {
+    const snapshot = { Fecha: json.Fecha, ListaEESSPrecio: rows };
+    let data;
+    try { data = normalize(snapshot, id); } catch { return false; }
+    if (!Number.isFinite(timestamp({ updated: data.updated }))) return false;
+    const path = dir + '/' + id + '.json';
+    if (fs.existsSync(path)) {
+      const old = JSON.parse(fs.readFileSync(path, 'utf8'));
+      if (timestamp(data) < timestamp({ updated: old.Fecha })) return false;
+      mergePrices(data, normalize(old, id));
+      const stations = data.stations.filter(s => s.savedDates);
+      if (stations.length) snapshot.retained = { schema: data.schema, updated: data.updated, stations };
+    }
+    fs.writeFileSync(path, JSON.stringify(snapshot));
+    saved.add(id);
+    return true;
+  }
+  const ids = Array.from({ length: 52 }, (_, i) => String(i + 1).padStart(2, '0'));
   for (const host of API_HOSTS) {
     try {
       const res = await fetch(host + '/PreciosCarburantes/EstacionesTerrestres/', {
-        headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(60000)
+        headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30000)
       });
       if (!res.ok) throw Error('HTTP ' + res.status);
       const json = await res.json();
@@ -45,26 +63,34 @@ async function refresh(dir) {
         const id = String(n).padStart(2, '0');
         if (saved.has(id)) continue;
         const rows = json.ListaEESSPrecio.filter(r => Number(r?.IDProvincia) === n);
-        const snapshot = { Fecha: json.Fecha, ListaEESSPrecio: rows };
-        let data;
-        try { data = normalize(snapshot, id); } catch { continue; }
-        if (!Number.isFinite(timestamp({ updated: data.updated }))) continue;
-        const path = dir + '/' + id + '.json';
-        if (fs.existsSync(path)) {
-          const old = JSON.parse(fs.readFileSync(path, 'utf8'));
-          if (timestamp(data) < timestamp({ updated: old.Fecha })) continue;
-          mergePrices(data, normalize(old, id));
-          const stations = data.stations.filter(s => s.savedDates);
-          if (stations.length) snapshot.retained = { schema: data.schema, updated: data.updated, stations };
-        }
-        fs.writeFileSync(path, JSON.stringify(snapshot));
-        saved.add(id);
+        save(id, json, rows);
       }
       if (saved.size === 52) break;
     } catch (e) { console.warn(host, e.message); }
   }
+  // Si el fitxer estatal falla o és incomplet, consulta les províncies pendents.
+  const queue = ids.filter(id => !saved.has(id));
+  const deadline = Date.now() + 120000;
+  async function worker() {
+    while (queue.length && Date.now() < deadline) {
+      const id = queue.shift();
+      for (const host of API_HOSTS) {
+        try {
+          const res = await fetch(host + API_PATH + id, {
+            headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000)
+          });
+          if (!res.ok) continue;
+          const json = await res.json();
+          if (json.ResultadoConsulta === 'OK' && Array.isArray(json.ListaEESSPrecio) &&
+              save(id, json, json.ListaEESSPrecio.filter(r => Number(r?.IDProvincia) === Number(id)))) break;
+        } catch (e) { console.warn(id, host, e.message); }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: 5 }, worker));
   console.log('Províncies amb preus vàlids:', saved.size);
-  const ids = Array.from({ length: 52 }, (_, i) => String(i + 1).padStart(2, '0'));
+  if (saved.size < ids.length) console.warn('::warning::Sense actualització oficial: ' +
+    ids.filter(id => !saved.has(id)).join(', '));
   const missing = () => ids.filter(id => !fs.existsSync(dir + '/' + id + '.json'));
   if (missing().length && require.main === module) {
     try { await seedMissing(dir, missing()); } catch (e) { console.warn('::warning::' + e.message); }

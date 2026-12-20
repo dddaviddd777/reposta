@@ -229,7 +229,8 @@
     updateStatus();
     function display(data) {
       for (const s of data.stations) state.stations.set(s.id, { ...s, updated: data.updated });
-      state.provinces.set(id, { updated: data.updated, stale: data.stale, partial: data.stations.some(s => s.savedDates) });
+      state.provinces.set(id, window.FuelData.summarizePrices(data));
+      updateStatus();
       rebuildMarkers();
       if (state.selectedId) openSheet(state.selectedId);
     }
@@ -261,43 +262,12 @@
   });
 
   // ---------- Estat i avisos ----------
-  function parseApiDate(s) {
-    // L'API pot enviar l'hora amb una o dues xifres.
-    const m = /(\d{2})\/(\d{2})\/(\d{4}) (\d{1,2}):(\d{2})/.exec(s || '');
-    return m ? new Date(+m[3], +m[2] - 1, +m[1], +m[4], +m[5]) : null;
-  }
   function updateStatus() {
-    const el = $('status');
-    el.classList.remove('is-error');
-    $('btn-refresh').classList.toggle('is-spinning', state.loading.size > 0);
-    if (state.loading.size > 0) { el.textContent = 'Carregant preus…'; return; }
-    if (state.errors.size > 0 && state.provinces.size === 0) {
-      el.textContent = 'Preus no disponibles';
-      el.classList.add('is-error');
-      return;
-    }
-    let oldest = null, stale = false;
-    for (const p of state.provinces.values()) {
-      const d = parseApiDate(p.updated);
-      if (d && (!oldest || d < oldest)) oldest = d;
-      stale = stale || p.stale;
-    }
-    if ([...state.provinces.values()].some(p => p.partial)) {
-      el.textContent = 'Inclou preus antics*';
-      el.classList.add('is-error');
-      return;
-    }
-    if (state.errors.size) {
-      el.textContent = stale ? 'Còpia parcial · ' + (oldest?.toLocaleDateString('ca-ES') || 'sense data') : 'Falten províncies';
-      el.classList.add('is-error');
-      return;
-    }
-    if (!oldest) { el.textContent = stale ? 'Preus desats' : ''; return; }
-    const today = new Date().toDateString() === oldest.toDateString();
-    const hhmm = oldest.toLocaleTimeString('ca-ES', { hour: '2-digit', minute: '2-digit' });
-    const when = today ? hhmm : oldest.toLocaleDateString('ca-ES', { day: 'numeric', month: 'short' }) + ' ' + hhmm;
-    el.textContent = (stale ? 'Preus desats · ' : 'Preus de les ') + when;
-    if (stale) el.classList.add('is-error');
+    const loading = state.loading.size > 0;
+    $('btn-refresh').classList.toggle('is-spinning', loading);
+    const status = window.FuelData.priceStatus(state.provinces, state.errors.size > 0, loading);
+    $('status').textContent = status.text;
+    $('status').classList.toggle('is-error', status.warning);
   }
   let hintTimer = null;
   function showHint(text, ms) {
@@ -397,6 +367,21 @@
     const ids = [...new Set([...state.provinces.keys(), ...state.errors])];
     if (ids.length === 0) { loadForView(); return; }
     ids.forEach(id => loadProvince(id, true));
+  });
+
+  // Torna a provar les províncies visibles sense buidar el mapa.
+  function refreshVisible() {
+    if (document.hidden || map.getZoom() < MIN_ZOOM_DATA) return;
+    updateStatus();
+    for (const id of window.provincesForBounds(map.getBounds())) loadProvince(id, true);
+  }
+  setInterval(refreshVisible, 30 * 60 * 1000);
+  window.addEventListener('online', refreshVisible);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    updateStatus();
+    if (map.getZoom() >= MIN_ZOOM_DATA)
+      for (const id of window.provincesForBounds(map.getBounds())) loadProvince(id);
   });
 
   // ---------- App instal·lable (PWA) ----------

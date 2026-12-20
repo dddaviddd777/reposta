@@ -165,6 +165,47 @@
     return m ? Date.UTC(+m[3], +m[2]-1, +m[1], +m[4], +m[5], +(m[6] || 0)) : data.fetchedAt;
   }
 
+  // L'hora de la font és peninsular, independentment del fus del dispositiu.
+  function summarizePrices(data) {
+    let oldest = data.updated;
+    let partial = false;
+    for (const station of data.stations) {
+      for (const date of Object.values(station.savedDates || {})) {
+        partial = true;
+        if (timestamp({updated: date}) < timestamp({updated: oldest})) oldest = date;
+      }
+    }
+    return { updated: data.updated, oldest, stale: data.stale, partial };
+  }
+
+  function priceStatus(provinces, missing, loading, now = new Date()) {
+    if (!provinces.size) return {
+      text: loading ? 'Carregant preus…' : missing ? 'Preus no disponibles' : '',
+      warning: missing && !loading
+    };
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'short'
+    }).format(now).replace(',', '');
+    const cutoff = timestamp({updated: parts}) - 60 * 60 * 1000;
+    let min = Infinity, max = -Infinity, warning = false;
+    for (const p of provinces.values()) {
+      const first = timestamp({updated: p.oldest});
+      const last = timestamp(p);
+      if (Number.isFinite(first)) min = Math.min(min, first);
+      if (Number.isFinite(last)) max = Math.max(max, last);
+      if (p.stale || p.partial || !Number.isFinite(last) || last < cutoff) warning = true;
+    }
+    const format = time => {
+      const iso = new Date(time).toISOString();
+      return iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) + ' ' + iso.slice(11,16);
+    };
+    const mixed = min < max;
+    const dates = !Number.isFinite(min) ? 'data desconeguda' :
+      format(min) + (mixed ? ' – ' + format(max) : '');
+    const label = warning ? (mixed ? 'Inclou preus no actualitzats' : 'Preus no actualitzats') : 'Preus';
+    return { text: label + ' · ' + dates + (missing ? ' · Falten províncies' : ''), warning: warning || missing };
+  }
+
   const inFlight = new Map();
 
   // Retorna { id, fetchedAt, updated, stations, stale }.
@@ -213,8 +254,8 @@
   }
 
   if (typeof window === 'undefined') {
-    module.exports = { API_HOSTS, normalize, timestamp, getProvince, mergePrices };
+    module.exports = { API_HOSTS, API_PATH, normalize, timestamp, getProvince, mergePrices, summarizePrices, priceStatus };
     return;
   }
-  window.FuelData = { FUELS, getProvince };
+  window.FuelData = { FUELS, getProvince, summarizePrices, priceStatus };
 })();
