@@ -200,11 +200,11 @@
       return iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) + ' ' + iso.slice(11,16);
     };
     const today = parts.split(' ')[0];
-    const latest = Number.isFinite(max) ? format(max) : '';
+    const latest = Number.isFinite(min) ? format(min) : '';
     const date = latest.slice(0,10);
     const time = latest.slice(11);
     const short = !latest ? '—' : date === today ? time : date.slice(0,5) + ' · ' + time;
-    return { text: (warning || missing ? '' : 'Actualitzat: ') + short, warning: warning || missing };
+    return { text: 'Preus de les ' + short, warning: warning || missing };
   }
 
   const inFlight = new Map();
