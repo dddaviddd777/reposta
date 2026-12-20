@@ -177,24 +177,34 @@
       if (!usable(cached)) cached = null; // dades guardades amb una versió antiga: es descarten
       if (!force && cached && !cached.stale && Date.now() - cached.fetchedAt < MAX_AGE_MS) return { ...cached, stale: false };
       if (cached && onCached) onCached({ ...cached, stale: true });
-      try {
-        const fresh = await fetchProvince(id);
+      // Sense dades locals, mostra la còpia tan aviat com arribi.
+      // Una resposta tardana de GitHub mai no escriu sobre dades noves.
+      const readBackup = () => download(BACKUP + id + '.json')
+        .then(json => ({ ...normalize(json, id), stale: true }))
+        .catch(e => { console.warn('Còpia no disponible', id, e.message); return null; });
+      const live = fetchProvince(id).then(fresh => ({ fresh }), error => ({ error }));
+      const pending = cached ? null : readBackup();
+      if (pending) {
+        const first = await Promise.race([live, pending.then(backup => ({ backup }))]);
+        if (first.backup) {
+          cached = first.backup;
+          await cachePut(cached);
+          if (onCached) onCached(cached);
+        }
+      }
+      const { fresh, error } = await live;
+      if (fresh) {
         if (cached && timestamp(cached) > timestamp(fresh)) return { ...cached, stale: true };
         await cachePut(mergePrices(fresh, cached));
         return { ...fresh, stale: false };
-      } catch (err) {
-        try {
-          const backup = normalize(await download(BACKUP + id + '.json'), id);
-          if (!backup.updated) throw new Error('Còpia sense data');
-          if (!cached || timestamp(backup) > timestamp(cached)) {
-            backup.stale = true;
-            await cachePut(mergePrices(backup, cached));
-            return backup;
-          }
-        } catch (e) { console.warn('Còpia no disponible', id, e.message); }
-        if (cached) return { ...cached, stale: true };
-        throw err;
       }
+      const backup = await (pending || readBackup());
+      if (backup && (!cached || timestamp(backup) > timestamp(cached))) {
+        await cachePut(mergePrices(backup, cached));
+        return backup;
+      }
+      if (cached) return { ...cached, stale: true };
+      throw error;
     })();
     inFlight.set(key, p);
     const clear = () => inFlight.delete(key);
