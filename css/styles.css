@@ -77,7 +77,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--surface-2); padding: 4px 8px;
   max-width: 100%; white-space: normal; border-radius: 8px; line-height: 1.35;
 }
-.status.is-error { order: 1; flex-basis: 100%; color: var(--pricey); }
+.status.is-error { color: var(--pricey); }
 .btn-install { margin-left: auto; }
 .btn-install {
   border: 0; background: var(--accent); color: var(--accent-text);
