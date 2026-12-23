@@ -30,10 +30,61 @@ async function seedMissing(dir, missing) {
   }
 }
 
+// Consulta independent del servei REST. Fecha és l'hora de la consulta
+// al Geoportal, no l'hora en què cada benzinera ha canviat el preu.
+async function geoportal(dir, ids) {
+  const url = 'https://geoportalgasolineras.es/geoportal/rest/busquedaEstaciones';
+  const fields = new Map([[1,'Precio Gasolina 95 E5'],[3,'Precio Gasolina 98 E5'],
+    [4,'Precio Gasoleo A'],[5,'Precio Gasoleo Premium']]);
+  const known = new Map(), rows = new Map();
+  for (const id of ids) {
+    const path = dir + '/' + id + '.json';
+    if (fs.existsSync(path))
+      for (const row of JSON.parse(fs.readFileSync(path,'utf8')).ListaEESSPrecio)
+        known.set(String(row.IDEESS), id);
+  }
+  for (const [idProducto, field] of fields) {
+    try {
+      const res = await fetch(url, {
+        method:'POST', signal:AbortSignal.timeout(25000),
+        headers:{Accept:'application/json','Content-Type':'application/json'},
+        body: JSON.stringify({tipoEstacion:'EESS',idProducto,idProvincia:null,idMunicipio:null,
+          rotulo:'',eessEconomicas:false,conPlanesDescuento:false,horarioInicial:null,
+          horarioFinal:null,calle:'',numero:'',codPostal:'',tipoVenta:null,tipoServicio:null,
+          idOperador:null,nombrePlan:'',idTipoDestinatario:null})
+      });
+      if (!res.ok) throw Error('HTTP ' + res.status);
+      const { estaciones } = await res.json();
+      if (!estaciones?.length) throw Error('Resposta buida');
+      let count = 0;
+      for (const {estacion:e, precio} of estaciones) {
+        const value = Number(String(precio).replace(',', '.'));
+        if (!e?.id || !(value > 0 && value < 10)) continue;
+        const key = String(e.id);
+        const cp = String(e.codPostal || '').trim().padStart(5,'0');
+        const id = known.get(key) || cp.slice(0,2);
+        if (!ids.includes(id)) continue;
+        if (!rows.has(key)) rows.set(key, {
+          IDEESS:key, IDProvincia:id, 'C.P.':cp, 'Rótulo':String(e.rotulo || ''),
+          'Dirección':String(e.direccion || ''), Municipio:String(e.localidad || e.municipio || ''),
+          Horario:String(e.horario || ''), Latitud:e.coordenadaY_dec, 'Longitud (WGS84)':e.coordenadaX_dec
+        });
+        rows.get(key)[field] = value;
+        count++;
+      }
+      console.log('Geoportal', field, count);
+    } catch (e) { console.warn('Geoportal', field, e.cause?.code || e.message); }
+  }
+  const Fecha = new Intl.DateTimeFormat('en-GB', {timeZone:'Europe/Madrid',
+    dateStyle:'short',timeStyle:'medium'}).format(new Date()).replace(',', '');
+  return {Fecha, source:url, ListaEESSPrecio:[...rows.values()]};
+}
+
 async function refresh(dir) {
   const saved = new Set();
+  const hadBackup = fs.readdirSync(dir).some(f => /^\d{2}\.json$/.test(f));
   function save(id, json, rows) {
-    const snapshot = { Fecha: json.Fecha, ListaEESSPrecio: rows };
+    const snapshot = { Fecha: json.Fecha, ListaEESSPrecio: rows, source: json.source };
     let data;
     try { data = normalize(snapshot, id); } catch { return false; }
     if (!Number.isFinite(timestamp({ updated: data.updated }))) return false;
@@ -50,7 +101,14 @@ async function refresh(dir) {
     return true;
   }
   const ids = Array.from({ length: 52 }, (_, i) => String(i + 1).padStart(2, '0'));
+  const geo = await geoportal(dir, ids);
+  for (const id of ids) {
+    const rows = geo.ListaEESSPrecio.filter(row => row.IDProvincia === id);
+    if (rows.length) save(id, geo, rows);
+  }
+  console.log('Províncies amb dades del Geoportal:', saved.size);
   for (const host of API_HOSTS) {
+    if (saved.size === ids.length) break;
     try {
       const res = await fetch(host + '/PreciosCarburantes/EstacionesTerrestres/', {
         headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(30000)
@@ -66,11 +124,11 @@ async function refresh(dir) {
         save(id, json, rows);
       }
       if (saved.size === 52) break;
-    } catch (e) { console.warn(host, e.message); }
+    } catch (e) { console.warn(host, e.cause?.code || e.message); }
   }
   // Si el fitxer estatal falla o és incomplet, consulta les províncies pendents.
   const queue = ids.filter(id => !saved.has(id));
-  const deadline = Date.now() + 120000;
+  const deadline = Date.now() + 75000;
   async function worker() {
     while (queue.length && Date.now() < deadline) {
       const id = queue.shift();
@@ -83,7 +141,7 @@ async function refresh(dir) {
           const json = await res.json();
           if (json.ResultadoConsulta === 'OK' && Array.isArray(json.ListaEESSPrecio) &&
               save(id, json, json.ListaEESSPrecio.filter(r => Number(r?.IDProvincia) === Number(id)))) break;
-        } catch (e) { console.warn(id, host, e.message); }
+        } catch (e) { console.warn(id, host, e.cause?.code || e.message); }
       }
     }
   }
@@ -97,7 +155,8 @@ async function refresh(dir) {
     if (missing().length === 52) throw Error('Sense cap còpia de preus');
     if (missing().length) console.warn('::warning::Falten províncies: ' + missing().join(', '));
   }
-  if (!saved.size) console.warn('::warning::Ministeri sense dades noves. S’utilitzen preus desats.');
+  if (!saved.size && require.main === module && hadBackup)
+    throw Error('Cap província actualitzada. Es manté la còpia anterior.');
 }
 module.exports = refresh;
 if (require.main === module) refresh(process.argv[2]);

@@ -153,11 +153,11 @@
   }
 
   async function fetchProvince(id) {
-    for (const host of API_HOSTS) {
-      try { return normalize(await download(host + API_PATH + id), id); }
-      catch (err) { console.warn(host, id, err.message); }
-    }
-    throw new Error('Preus del Ministeri no disponibles');
+    const results = await Promise.allSettled(API_HOSTS.map(async host =>
+      normalize(await download(host + API_PATH + id), id)));
+    const valid = results.filter(r => r.status === 'fulfilled').map(r => r.value);
+    if (!valid.length) throw new Error('Preus del Ministeri no disponibles');
+    return valid.sort((a,b) => timestamp(b) - timestamp(a))[0];
   }
 
   function timestamp(data) {
@@ -193,18 +193,18 @@
       const last = timestamp(p);
       if (Number.isFinite(first)) min = Math.min(min, first);
       if (Number.isFinite(last)) max = Math.max(max, last);
-      if (p.stale || p.partial || !Number.isFinite(last) || last < cutoff) warning = true;
+      if (!Number.isFinite(last) || last < cutoff) warning = true;
     }
     const format = time => {
       const iso = new Date(time).toISOString();
       return iso.slice(8,10) + '/' + iso.slice(5,7) + '/' + iso.slice(0,4) + ' ' + iso.slice(11,16);
     };
     const today = parts.split(' ')[0];
-    const latest = Number.isFinite(min) ? format(min) : '';
+    const latest = Number.isFinite(max) ? format(max) : '';
     const date = latest.slice(0,10);
     const time = latest.slice(11);
     const short = !latest ? '—' : date === today ? time : date.slice(0,5) + ' · ' + time;
-    return { text: 'Preus de les ' + short, warning: warning || missing };
+    return { text: 'Preus de les ' + short, warning: warning || missing || min < cutoff };
   }
 
   const inFlight = new Map();
@@ -225,25 +225,28 @@
         .then(json => ({ ...normalize(json, id), stale: true }))
         .catch(e => { console.warn('Còpia no disponible', id, e.message); return null; });
       const live = fetchProvince(id).then(fresh => ({ fresh }), error => ({ error }));
-      const pending = cached ? null : readBackup();
-      if (pending) {
+      const pending = readBackup();
+      {
         const first = await Promise.race([live, pending.then(backup => ({ backup }))]);
-        if (first.backup) {
+        if (first.backup && (!cached || timestamp(first.backup) > timestamp(cached))) {
+          mergePrices(first.backup, cached);
           cached = first.backup;
           await cachePut(cached);
           if (onCached) onCached(cached);
         }
       }
       const { fresh, error } = await live;
+      const backup = await pending;
+      if (backup && (!fresh || timestamp(backup) > timestamp(fresh)) &&
+          (!cached || timestamp(backup) > timestamp(cached))) {
+        if (fresh) mergePrices(backup, fresh);
+        await cachePut(mergePrices(backup, cached));
+        return backup;
+      }
       if (fresh) {
         if (cached && timestamp(cached) > timestamp(fresh)) return { ...cached, stale: true };
         await cachePut(mergePrices(fresh, cached));
         return { ...fresh, stale: false };
-      }
-      const backup = await (pending || readBackup());
-      if (backup && (!cached || timestamp(backup) > timestamp(cached))) {
-        await cachePut(mergePrices(backup, cached));
-        return backup;
       }
       if (cached) return { ...cached, stale: true };
       throw error;

@@ -48,6 +48,11 @@ async function test() {
   assert.equal((await getProvince('17')).stale,true);
   global.fetch = async () => Response.json(valid);
   assert.equal((await getProvince('17')).stale,false);
+  global.fetch = async url => Response.json(url.includes('raw.githubusercontent') ? partial : valid);
+  assert.equal((await getProvince('17',{force:true})).updated,partial.Fecha);
+  global.fetch = async url => Response.json(url.includes('energia.serviciosmin') ?
+    {...valid,Fecha:'18/12/2026 11:00:00'} : valid);
+  assert.equal((await getProvince('17',{force:true})).updated,'18/12/2026 11:00:00');
   const dir = fs.mkdtempSync(require('node:os').tmpdir() + '/reposta-');
   try {
     global.fetch = async url => Response.json(url.endsWith('/FiltroProvincia/17') ? valid : empty);
@@ -61,6 +66,17 @@ async function test() {
     const restored = normalize(JSON.parse(fs.readFileSync(dir+'/17.json')), '17');
     assert.equal(restored.stations.length,2);
     assert.equal(restored.stations[1].savedDates.g95,valid.Fecha);
+    global.fetch = async (url, opts) => {
+      if (opts.method !== 'POST') return Response.json(empty);
+      const product = JSON.parse(opts.body).idProducto;
+      return Response.json({estaciones:[{estacion:{id:1,codPostal:'17100',
+        coordenadaY_dec:'41,9',coordenadaX_dec:3,rotulo:'Prova'},precio:product === 4 ? '1,549' : null}]});
+    };
+    await refresh(dir);
+    const geo = normalize(JSON.parse(fs.readFileSync(dir+'/17.json')), '17');
+    assert.equal(geo.stations[0].prices.ga,1.549);
+    assert.equal(geo.stations[0].prices.g95,1.429);
+    assert.equal(geo.stations[0].savedDates.g95,valid.Fecha);
   } finally { fs.rmSync(dir,{recursive:true}); }
   console.log('OK');
 }
@@ -78,4 +94,4 @@ const recent = {...snapshot, updated:'18/12/2026 10:40:00'};
 assert.equal(status(recent).warning, false);
 assert.equal(status({...recent, stale:true}).text, 'Preus de les 10:40');
 assert.equal(status({...recent, stations:[{savedDates:{g95:valid.Fecha}}]}).text,
-  'Preus de les 09:20');
+  'Preus de les 10:40');
