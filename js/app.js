@@ -267,6 +267,7 @@
     $('btn-refresh').classList.toggle('is-spinning', loading);
     const status = window.FuelData.priceStatus(state.provinces, state.errors.size > 0, loading);
     $('status').textContent = status.text;
+    $('status').title = status.retained ? 'Els preus amb * són desats. Consulta la data a la fitxa.' : '';
     $('status').classList.toggle('is-error', status.warning);
   }
   let hintTimer = null;

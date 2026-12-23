@@ -95,3 +95,7 @@ assert.equal(status(recent).warning, false);
 assert.equal(status({...recent, stale:true}).text, 'Preus de les 10:40');
 assert.equal(status({...recent, stations:[{savedDates:{g95:valid.Fecha}}]}).text,
   'Preus de les 10:40');
+
+const mixed = status({...recent, stations:[{savedDates:{g95:valid.Fecha}}]});
+assert.equal(mixed.warning,false);
+assert.equal(mixed.retained,true);

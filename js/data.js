@@ -204,7 +204,7 @@
     const date = latest.slice(0,10);
     const time = latest.slice(11);
     const short = !latest ? '—' : date === today ? time : date.slice(0,5) + ' · ' + time;
-    return { text: 'Preus de les ' + short, warning: warning || missing || min < cutoff };
+    return { text: 'Preus de les ' + short, warning: warning || missing, retained: min < max };
   }
 
   const inFlight = new Map();
@@ -221,7 +221,7 @@
       if (cached && onCached) onCached({ ...cached, stale: true });
       // Sense dades locals, mostra la còpia tan aviat com arribi.
       // Una resposta tardana de GitHub mai no escriu sobre dades noves.
-      const readBackup = () => download(BACKUP + id + '.json')
+      const readBackup = () => download(BACKUP + id + '.json?t=' + Math.floor(Date.now() / 300000))
         .then(json => ({ ...normalize(json, id), stale: true }))
         .catch(e => { console.warn('Còpia no disponible', id, e.message); return null; });
       const live = fetchProvince(id).then(fresh => ({ fresh }), error => ({ error }));
