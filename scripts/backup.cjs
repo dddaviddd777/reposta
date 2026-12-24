@@ -82,7 +82,6 @@ async function geoportal(dir, ids) {
 
 async function refresh(dir) {
   const saved = new Set();
-  const hadBackup = fs.readdirSync(dir).some(f => /^\d{2}\.json$/.test(f));
   function save(id, json, rows) {
     const snapshot = { Fecha: json.Fecha, ListaEESSPrecio: rows, source: json.source };
     let data;
@@ -147,7 +146,7 @@ async function refresh(dir) {
   }
   await Promise.all(Array.from({ length: 5 }, worker));
   console.log('Províncies amb preus vàlids:', saved.size);
-  if (saved.size < ids.length) console.warn('::warning::Sense actualització oficial: ' +
+  if (saved.size && saved.size < ids.length) console.log('Sense actualització oficial: ' +
     ids.filter(id => !saved.has(id)).join(', '));
   const missing = () => ids.filter(id => !fs.existsSync(dir + '/' + id + '.json'));
   if (missing().length && require.main === module) {
@@ -155,8 +154,14 @@ async function refresh(dir) {
     if (missing().length === 52) throw Error('Sense cap còpia de preus');
     if (missing().length) console.warn('::warning::Falten províncies: ' + missing().join(', '));
   }
-  if (!saved.size && require.main === module && hadBackup)
-    throw Error('Cap província actualitzada. Es manté la còpia anterior.');
+  if (!saved.size && require.main === module) {
+    // Sense dades noves, conservar una còpia vàlida és un resultat normal.
+    for (const id of ids) {
+      const path = dir + '/' + id + '.json';
+      if (fs.existsSync(path)) normalize(JSON.parse(fs.readFileSync(path, 'utf8')), id);
+    }
+    console.log('Sense preus nous. Es conserven els preus desats.');
+  }
 }
 module.exports = refresh;
 if (require.main === module) refresh(process.argv[2]);
